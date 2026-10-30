@@ -208,7 +208,11 @@ train_Model <- function(model_name, project = get_Project(), config = NULL,
 
   # Check that there is an active conda environment and that it is correctly set up
   envname <- basename(reticulate::py_discover_config()$pythonhome)
-  gpu_available <- check_gpu(envname)
+  # Ask the Python session itself whether a GPU is usable (no conda call needed)
+  gpu_available <- isTRUE(tryCatch(
+    reticulate::import("torch")$cuda$is_available(),
+    error = function(e) FALSE
+  ))
 
   if (!check_TrackR_env(envname)) {
     stop(paste0("Active conda envionrment (", envname, ") does not meet TrackR requirements.\n Please activate or create a suitable environment with `set_TrackR_env()` or `create_TrackR_env()`.\n  You may need to restart your R session."))

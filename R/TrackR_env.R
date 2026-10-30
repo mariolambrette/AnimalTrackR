@@ -425,11 +425,12 @@ configure_cuda <- function(envname = "animaltrackr", cuda.version,
 
 check_gpu <- function(envname = "animaltrackr"){
 
-  if (!reticulate::condaenv_exists(envname)) {
+  envs <- .conda_envs()
+  if (!envname %in% envs$name) {
     stop("No conda environment found with the given name. Check `envname` and try again")
   }
 
-  envpath <- reticulate::conda_list()$python[reticulate::conda_list()$name == envname]
+  envpath <- envs$python[envs$name == envname][1]
   system(paste(envpath, "-c \"import torch; print(torch.cuda.is_available())\""), intern = TRUE) == "True"
 }
 
@@ -516,7 +517,7 @@ set_TrackR_env <- function(envname = "animaltrackr"){
 check_TrackR_env <- function(envname = "animaltrackr"){
 
   # Check the environment exists
-  if (!reticulate::condaenv_exists(envname)) {
+  if (!envname %in% .conda_envs()$name) {
     stop(paste0(
       "No conda environment with name ", envname,
       " found.\nCheck `envname` and try again"
@@ -612,4 +613,19 @@ check_TrackR_env <- function(envname = "animaltrackr"){
   diff <- !is.na(have) & have != tested
   data.frame(package = names(tested)[diff], installed = unname(have[diff]),
              tested = unname(tested[diff]))
+}
+
+
+#' INTERNAL List conda environments, retrying if conda fails.
+#' `conda` occasionally fails briefly (e.g. when several R processes call it at
+#' once), which made `reticulate::condaenv_exists()` return FALSE for an
+#' environment that exists and stopped long training queues.
+#' @noRd
+.conda_envs <- function(tries = 5, wait = 10) {
+  for (i in seq_len(tries)) {
+    envs <- tryCatch(reticulate::conda_list(), error = function(e) NULL)
+    if (!is.null(envs) && nrow(envs) > 0) return(envs)
+    if (i < tries) Sys.sleep(wait)
+  }
+  data.frame(name = character(0), python = character(0))
 }

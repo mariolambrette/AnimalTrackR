@@ -216,7 +216,7 @@ def evaluate(weights, data_config, project_dir, eval_dir, test_images, groups,
     :param n_boot: number of bootstrap resamples (by group) for CIs
     :param seed: random seed for the bootstrap
     :param gpu: whether to use the GPU (GPU 0); ignored if device is given
-    :param device: a GPU index (e.g. 0 or 1) or "cpu" 
+    :param device: a GPU index (e.g. 0 or 1) or "cpu"
     :return: dict summarising the evaluation
     """
     os.makedirs(eval_dir, exist_ok=True)
