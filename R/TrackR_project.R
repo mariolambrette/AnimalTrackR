@@ -145,9 +145,11 @@ get_Project <- function(){
 #' @param path File path (can be an absolute or relative path) to the root of the
 #'   project to initialise. The final part of the file path will be the name of
 #'   the project root and therefore the project name so it should be chosen with
-#'   some care and be unique among the user's AnimalTrackR projects
+#'   some care and be unique among the user's AnimalTrackR projects. If a folder
+#'   with exactly this name already exists, a number is added (e.g. `Project2`)
+#'   and a message says which name was used.
 #'
-#' @return Returns a message in the console confirming successful initialisation
+#' @return Invisibly, the absolute path of the project that was created.
 #' @export
 #'
 #' @examples
@@ -171,24 +173,20 @@ init_Project <- function(path = "Project"){ # Path to project root directory
   #         Please check permissions and try again.")
   # }
 
-  # Check if any folders exist in the parent directory with the same name and
-  # and increment the name if so
-  dirs <- list.dirs(
-    dirname(path),
-    recursive = F,
-    full.names = F
-  )
-  dirs <- grep(basename(path), dirs, value = T)
-
-  if (length(dirs) > 0) {
-    path <- paste0(
-      path,
-      as.character((length(dirs) + 1))
-    )
+  # If a folder with exactly this name already exists, add the smallest number
+  # that gives an unused name (Project -> Project2, Project3, ...)
+  if (dir.exists(path)) {
+    requested <- path
+    i <- 2
+    while (dir.exists(paste0(requested, i))) i <- i + 1
+    path <- paste0(requested, i)
+    message("A folder called '", basename(requested), "' already exists; creating '",
+            basename(path), "' instead.")
   }
 
-  # Create the project directory and the relevant subdirectories
-  dir.create(path)
+  # Create the project directory (and any missing parent folders) and the
+  # relevant subdirectories
+  dir.create(path, recursive = TRUE)
 
   if (!dir.exists(path)) {
     stop("Error creating project directory.\n
@@ -225,5 +223,5 @@ init_Project <- function(path = "Project"){ # Path to project root directory
 
   set_Project(path)
 
-  return(invisible(T))
+  return(invisible(path))
 }

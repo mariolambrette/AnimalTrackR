@@ -387,3 +387,99 @@ test_that("get_detections_fps rounds to integer", {
   # Should be rounded to integer
   expect_equal(fps, round(fps))
 })
+
+
+# ---- v1.1.0: grid, missed detections, frame rates, state ordering ----------
+
+# Simulated recording: alternating slow and fast bouts, detections every
+# `stride` frames of a `fps` video, with some detections removed (`drop`)
+sim_track <- function(path, fps = 25, stride = 5, n = 600, drop = integer(0), seed = 1) {
+  set.seed(seed)
+  fast <- rep(rep(c(FALSE, TRUE), each = 50), length.out = n)
+  step <- ifelse(fast, rgamma(n, shape = 9, rate = 0.15), rgamma(n, shape = 2, rate = 0.4))
+  ang <- cumsum(rnorm(n, 0, ifelse(fast, 0.3, 1.5)))
+  x <- 1000 + cumsum(step * cos(ang)); y <- 500 + cumsum(step * sin(ang))
+  frames <- seq(stride, by = stride, length.out = n)
+  d <- data.frame(Video = "sim.mp4", Frame = frames, Timestamp = frames / fps * 1000,
+                  xc = x, yc = y, xl = x - 20, xr = x + 20, yt = y - 10, yb = y + 10)
+  if (length(drop)) d <- d[-drop, ]
+  write.csv(d, path, row.names = FALSE)
+  invisible(list(d = d, fast = fast))
+}
+
+test_that(".hmm_grid keeps missed detections as missing positions", {
+  f <- tempfile(fileext = ".csv"); on.exit(unlink(f))
+  sim_track(f, drop = 101:110)
+  g <- AnimalTrackR:::.hmm_grid(AnimalTrackR:::.read_detections(f), "sim", state_fps = 5)
+  expect_equal(nrow(g), 600)
+  expect_equal(sum(!g$observed), 10)
+  expect_true(all(is.na(g$x[!g$observed])))
+  expect_equal(attr(g, "rates")$effective_fps, 5)
+})
+
+test_that(".hmm_grid uses each file's own frame rate", {
+  f1 <- tempfile(fileext = ".csv"); f2 <- tempfile(fileext = ".csv")
+  on.exit(unlink(c(f1, f2)))
+  sim_track(f1, fps = 25, stride = 5)
+  sim_track(f2, fps = 50, stride = 10)
+  r1 <- attr(AnimalTrackR:::.hmm_grid(AnimalTrackR:::.read_detections(f1), "a", 2.5), "rates")
+  r2 <- attr(AnimalTrackR:::.hmm_grid(AnimalTrackR:::.read_detections(f2), "b", 2.5), "rates")
+  expect_equal(r1$effective_fps, 2.5)
+  expect_equal(r2$effective_fps, 2.5)
+  expect_equal(r2$detection_spacing_frames, 10)
+})
+
+test_that(".hmm_grid warns when state_fps exceeds the detection rate", {
+  f <- tempfile(fileext = ".csv"); on.exit(unlink(f))
+  sim_track(f)
+  expect_warning(g <- AnimalTrackR:::.hmm_grid(AnimalTrackR:::.read_detections(f), "s", 10),
+                 "higher than the rate")
+  expect_equal(attr(g, "rates")$effective_fps, 5)
+})
+
+test_that("fit_HMM numbers states from slowest to fastest and recovers bouts", {
+  skip_if_not_installed("moveHMM")
+  f <- tempfile(fileext = ".csv"); on.exit(unlink(f))
+  sim <- sim_track(f, drop = 201:205)
+  before <- readLines(f)
+  res <- suppressMessages(fit_HMM(f, state_fps = 5, threshold = 15))
+  means <- res$model$mle$stepPar[1, ]
+  expect_equal(nrow(res$detection[[1]]), nrow(sim$d))
+  expect_true(all(res$detection[[1]]$State %in% 1:2))
+  # State 2 (faster) matches the simulated fast bouts for most samples
+  st <- res$states$State[res$states$observed]
+  expect_gt(mean((st == 2) == sim$fast[-(201:205)]), 0.9)
+  # No step is measured across missed detections
+  expect_true(all(is.na(res$states$step[!res$states$observed])))
+  # Nothing written by default
+  expect_identical(readLines(f), before)
+  expect_true(all(c("ID", "samples_with_step", "prop_state_1", "prop_state_2") %in%
+                    names(res$state_summary)))
+})
+
+test_that("fit_HMM saves states only when asked", {
+  skip_if_not_installed("moveHMM")
+  f <- tempfile(fileext = ".csv"); on.exit(unlink(f))
+  sim_track(f)
+  suppressMessages(fit_HMM(f, threshold = 15, save = TRUE))
+  expect_true("State" %in% names(read.csv(f)))
+})
+
+test_that("fit_HMM fits several files, at different frame rates, with one model", {
+  skip_if_not_installed("moveHMM")
+  f1 <- tempfile(fileext = ".csv"); f2 <- tempfile(fileext = ".csv")
+  on.exit(unlink(c(f1, f2)))
+  sim_track(f1, fps = 25, stride = 5, seed = 1)
+  sim_track(f2, fps = 50, stride = 10, seed = 2)
+  res <- suppressMessages(fit_HMM(c(f1, f2), state_fps = 5, threshold = 15))
+  expect_equal(nrow(res$state_summary), 2)
+  expect_equal(res$effective_fps$effective_fps, c(5, 5))
+  expect_equal(length(unique(res$states$ID)), 2)
+})
+
+test_that("fit_HMM checks threshold against n_states", {
+  f <- tempfile(fileext = ".csv"); on.exit(unlink(f))
+  sim_track(f)
+  expect_error(fit_HMM(f, n_states = 3, threshold = 15), "2 positive value")
+  expect_error(fit_HMM(f, n_states = 1), "at least 2")
+})

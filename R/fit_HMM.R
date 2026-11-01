@@ -1,54 +1,95 @@
 #' Fit a HMM to classify behavioural state of AnimalTrackR detections
 #'
 #' @description
-#' This function takes AnimalTrackR detection files and fits a Hidden Markov
-#' Model to the bounding coordinates within them to classify behaviour into active
-#' and inactive states. Users supply the path to detection files and a desired
-#' resolution for behavioural state classification. The updated detection file
-#' with behavioural states supplied in the "State" column is then saved in the
-#' original location.
+#' Fits a hidden Markov model (HMM; Michelot et al. 2016, moveHMM) to the
+#' positions in one or more AnimalTrackR detection files, using step length
+#' (pixels between successive positions) and turning angle, and assigns each
+#' detection a behavioural state. With the default two states, state 1 is the
+#' slower ("inactive") state and state 2 the faster ("active") state.
 #'
-#' For studies were a single individual was recorded over multiple videos (i.e.
-#' there are multiple detection files that relate to a single individual), these
-#' files should all be passed to `fit_hmm()` together. Detection files from
-#' multiple individuals can also be passed together but users should be wary
-#' that this may differences in general behaviour between individuals to affect
-#' the overall results.
+#' All files passed in one call share a single model (the same state
+#' parameters). This lets you choose what "active" is relative to:
+#' \itemize{
+#'   \item one call per detection file: states relative to that recording;
+#'   \item one call per individual (all its recordings): states relative to
+#'     that individual;
+#'   \item one call with every file: a single definition of each state for
+#'     the whole dataset.
+#' }
+#' Each recording is kept as a separate track, so no steps are measured
+#' between the end of one recording and the start of the next.
 #'
-#' To update a detection file where behavioural states have already been
-#' calculated, set the `overwrite` parameter to TRUE. Otherwise, the function
-#' will not refit states and will throw a warning.
+#' @details
+#' **Sampling.** Each file is resampled to a regular time grid at (close to)
+#' `state_fps` positions per second, using that file's own video frame rate,
+#' so files recorded at different frame rates can be fitted together. The grid
+#' is a whole multiple of the spacing at which detections were recorded; if
+#' `state_fps` cannot be matched exactly, the nearest achievable rate is used
+#' and reported (see `effective_fps` in the output). `state_fps` cannot exceed
+#' the rate at which detections were recorded.
 #'
+#' **Missed detections.** Frames on the grid with no detection are kept as
+#' missing positions rather than dropped or interpolated. No step or angle is
+#' measured across them, and moveHMM treats them as missing observations: the
+#' state sequence continues through the gap, informed only by the
+#' surrounding data. Proportions of time in each state (`state_summary`) are
+#' calculated over samples with a measured step only.
 #'
-#' @param detections path to an AnimalTrackR detection file(s). Multiple file
-#'  paths should be passed as a list of individual file paths. Detection files are the csv
-#'  files stored in the Detections/ directory of an AnimalTrackR project. One or
-#'  more detection file paths can be passed. Where multiple paths are used these
-#'  will internally be combined and a HMM will be fitted to the full dataset.
-#' @param state_fps The frame rate at which behavioural classification should
-#'  occur. The default is 3. Some applications where behaviour is more finely
-#'  resolved than this may benefit from a higher classification frame rate but
-#'  in most cases this will add unnecessary noise.
-#' @param overwrite T/F. If TRUE, existing behavioural state classifications for
-#'  the provided detection file will be overwritten.
-#' @param threshold Integer. The threshold to use for initial parameter
-#'  estimation. The mean and standard deviation of step lengths above and below
-#'  the threshold will be used.
-#' @param state_col character string. The name of the column under which to save
-#'  state assignments. Defaults to State but can be modifed if users would like
-#'  to compare multiple configurations.
+#' **Stationary samples.** Steps of exactly zero are kept and modelled with a
+#' zero-inflated gamma step-length distribution (moveHMM's zero-mass
+#' parameter) rather than removed.
 #'
-#' @returns a dataframe of detections with a 'state' column showing the
-#'  behavioural state. Also saves the updated detections file with a 'State'
-#'  column into the original location.
+#' **Starting values.** Initial step-length (gamma mean and SD) and
+#' turning-angle (von Mises mean and concentration) parameters for each state
+#' are estimated from the steps falling between successive values of
+#' `threshold`. After fitting, states are numbered in order of increasing
+#' mean step length, so state numbers do not depend on the starting values.
+#'
+#' @param detections Path(s) to AnimalTrackR detection file(s): a character
+#'  vector or list of paths. All files are fitted with one shared model.
+#' @param state_fps Positions per second at which states are classified
+#'  (default 3). Lower values smooth out small, fast movements.
+#' @param overwrite T/F. If FALSE (default) and `state_col` already exists in a
+#'  detection file, nothing is fitted and a warning is given.
+#' @param threshold Numeric. Step length(s), in pixels per sample, used to
+#'  split steps into groups for the starting values: one value for two
+#'  states, `n_states - 1` increasing values otherwise.
+#' @param state_col Name of the column for the states (default "State").
+#' @param n_states Number of behavioural states (default 2).
+#' @param save T/F. If TRUE, the detection files are overwritten with a copy
+#'  that includes `state_col`. Default FALSE: nothing is written to disk.
+#'
+#' @returns A list with:
+#' \describe{
+#'   \item{detection}{A list of data frames, one per detection file, with the
+#'     state of every detection in `state_col` (each detection takes the
+#'     state of the most recent sample on the grid).}
+#'   \item{states}{The resampled data the model was fitted to: file `ID`,
+#'     `Frame`, `x`, `y`, `observed` (FALSE where the detection was missed),
+#'     `step`, `angle` and `State`.}
+#'   \item{state_summary}{Per file: samples, samples with a measured step,
+#'     and the proportion of those in each state.}
+#'   \item{effective_fps}{Per file: video frame rate, detection spacing and
+#'     the sampling rate actually used.}
+#'   \item{model}{The fitted `moveHMM` model.}
+#' }
+#'
+#' @references Michelot, T., Langrock, R. & Patterson, T.A. (2016) moveHMM: an
+#'  R package for the statistical modelling of animal movement data using
+#'  hidden Markov models. Methods in Ecology and Evolution, 7, 1308-1315.
+#'
 #' @export
 #'
 #' @examples
 #' \dontrun{
-#'  fit_HMM(
-#'    detections = "Detections/Test_detections",
-#'    state_fps = 3
-#'  )
+#' files <- list.files("Detections", pattern = "\\.csv$", full.names = TRUE)
+#'
+#' # One model for the whole dataset
+#' res <- fit_HMM(files, state_fps = 3)
+#' res$state_summary
+#'
+#' # One model per recording, saving the states into each file
+#' for (f in files) fit_HMM(f, state_fps = 3, save = TRUE)
 #' }
 #'
 #' @import magrittr
@@ -59,168 +100,169 @@
 #' @importFrom stats sd
 #' @importFrom utils write.csv
 #' @importFrom rlang .data :=
+fit_HMM <- function(detections, state_fps = 3, overwrite = FALSE, threshold = 100,
+                    state_col = "State", n_states = 2, save = FALSE) {
 
-fit_HMM <- function(detections, state_fps = 3, overwrite = F, threshold = 100,
-                    state_col = "State") {
+  # 1. Check inputs and read the detection files ----
+  paths <- unlist(detections)
+  if (!is.character(paths) || length(paths) == 0) {
+    stop("`detections` must be one or more paths to detection files.")
+  }
+  if (!is.numeric(state_fps) || length(state_fps) != 1 || state_fps <= 0) {
+    stop("`state_fps` must be a single positive number.")
+  }
+  if (!is.numeric(n_states) || length(n_states) != 1 || n_states < 2 ||
+      n_states != round(n_states)) {
+    stop("`n_states` must be a whole number of at least 2.")
+  }
+  threshold <- sort(as.numeric(threshold))
+  if (length(threshold) != n_states - 1 || any(!is.finite(threshold)) || any(threshold <= 0)) {
+    stop("`threshold` must be ", n_states - 1, " positive value(s) for ", n_states, " states.")
+  }
 
+  ids <- make.unique(tools::file_path_sans_ext(basename(paths)))
+  dets <- lapply(paths, .read_detections)
+  names(dets) <- ids
+  dets <- lapply(dets, as.data.frame)
 
-  # 1. Read detection file(s) ----
-
-  # Create video ids
-  vid_ids <- paste("video_", seq_along(1:length(detections)), sep = "")
-  names(detections) <- vid_ids
-
-  # Read detection files and add id column
-  dets_raw <- plyr::ldply(
-    detections,
-    .fun = .read_detections,
-    .id = "ID"
-  ) %>%
-    mutate(ID = as.character(.data$ID))
-
-
-  if (state_col %in% colnames(dets_raw)) {
+  if (any(vapply(dets, function(d) state_col %in% colnames(d), logical(1)))) {
     if (!overwrite) {
       warning(
         "Supplied `state_col` already exists. ",
         "To overwrite the column set the `overwrite` parameter to TRUE.", call. = FALSE)
       return(invisible(NULL))
     }
-
-    dets_raw <- dets_raw %>%
-      select(-all_of(state_col))
+    dets <- lapply(dets, function(d) d[, setdiff(colnames(d), state_col), drop = FALSE])
   }
 
-  # Add identifier column
-  dets_raw <- dets_raw %>%
-    dplyr::mutate(row_id = seq(1:nrow(dets_raw)))
+  # 2. Resample each file to a regular grid, keeping missed detections ----
+  grids <- lapply(ids, function(id) .hmm_grid(dets[[id]], id, state_fps))
+  rates <- do.call(rbind, lapply(grids, attr, "rates"))
+  grid <- do.call(rbind, grids)
+  if (any(rates$effective_fps != state_fps)) {
+    message("Sampling at ", paste(unique(round(rates$effective_fps, 2)), collapse = ", "),
+            " positions per second (requested ", state_fps, "); see `effective_fps`.")
+  }
 
-
-  # 2. Down sample to required rate ----
-
-  # Calculate frame rate of detections
-  dets_fps <- get_detections_fps(dets_raw %>%
-                                   filter(.data$ID == "video_1"))
-
-  hmm.data <- .downsample_to_fps(
-    df = dets_raw,
-    frame_col = "Frame",
-    dets_fps = dets_fps,
-    state_fps = state_fps
+  # 3. Steps and turning angles (no step is measured across a missed sample) ----
+  hmm_data <- moveHMM::prepData(
+    trackData = data.frame(ID = grid$ID, x = grid$x, y = grid$y),
+    type = "UTM", coordNames = c("x", "y")
   )
+  grid$step <- hmm_data$step
+  grid$angle <- hmm_data$angle
+  steps <- hmm_data$step[!is.na(hmm_data$step)]
+  if (length(steps) < 10 * n_states) stop("Too few measured steps to fit the model.")
 
-
-  # 3. Prep data for HMM fitting ----
-
-  # Format data
-  hmm.data <- moveHMM::prepData(
-    trackData = hmm.data,
-    type = 'UTM',
-    coordNames = c('xc', 'yc'),
-    LLangle = FALSE
-  ) %>%
-    dplyr::filter(.data$step != 0)
-
-  # Calculate the mean and standard deviation for step length and turning angle for
-  # data above and and below the threshold (1 = under threshold, 2 = over threshold)
-
-  st.mu.1 <- hmm.data %>%
-    filter(.data$step < threshold) %>%
-    pull(.data$step) %>%
-    mean(na.rm = T)
-
-  st.mu.2 <- hmm.data %>%
-    filter(.data$step >= threshold) %>%
-    pull(.data$step) %>%
-    mean(na.rm = T)
-
-  st.sd.1 <- hmm.data %>%
-    filter(.data$step < threshold) %>%
-    pull(.data$step) %>%
-    sd(na.rm = T)
-
-  st.sd.2 <- hmm.data %>%
-    filter(.data$step >= threshold) %>%
-    pull(.data$step) %>%
-    sd(na.rm = T)
-
-  an.mu.1 <- hmm.data %>%
-    filter(.data$step < threshold) %>%
-    pull(.data$angle) %>%
-    mean(na.rm = T)
-
-  an.mu.2 <- hmm.data %>%
-    filter(.data$step >= threshold) %>%
-    pull(.data$angle) %>%
-    mean(na.rm = T)
-
-  an.sd.1 <- hmm.data %>%
-    filter(.data$step < threshold) %>%
-    pull(.data$angle) %>%
-    sd(na.rm = T)
-
-  an.sd.2 <- hmm.data %>%
-    filter(.data$step >= threshold) %>%
-    pull(.data$angle) %>%
-    sd(na.rm = T)
-
-  # 4. Fit HMM ----
-  mod <- moveHMM::fitHMM(
-    data = hmm.data,
-    nbStates = 2,
-    stepPar0 = c(st.mu.1, st.mu.2, st.sd.1, st.sd.2),
-    anglePar0 = c(an.mu.1, an.mu.2, an.sd.1, an.sd.2),
-    formula = ~1, # No covariate effects
-    stepDist = 'gamma',
-    angleDist = 'vm'
-  )
-
-  # 5. Decode states of original detections ----
-  hmm.data <- hmm.data %>%
-    dplyr::mutate("{state_col}" := moveHMM::viterbi(mod))
-
-  # 6. Return dataframe in original format with added states ----
-  # Bind states in to full resolution data
-  dets_raw <- dets_raw %>%
-    dplyr::left_join(hmm.data %>% select(c("row_id", state_col)), by = "row_id") %>%
-    tidyr::fill(all_of(state_col), .direction = "downup") %>%
-    dplyr::select(-.data$row_id)
-
-  # 7. Save updated detection files into the original location ----
-  dets_raw <- dets_raw %>%
-    group_by(.data$ID) %>%
-    group_split()
-
-  plyr::llply(
-    dets_raw,
-    .fun = function(d) {
-
-      # Get video id and extract savepath from detevctions list
-      id <- d$ID[1]
-      sp <- detections[[id]]
-
-      # remove video id column from d
-      d <- d %>%
-        select(-.data$ID)
-
-      # Save file into the original location
-      write.csv(
-        d,
-        file = sp,
-        row.names = F
-      )
-
-
+  # 4. Starting values from the steps between successive thresholds ----
+  zero_inflation <- any(steps == 0)
+  breaks <- c(-Inf, threshold, Inf)
+  grp <- cut(hmm_data$step, breaks, right = FALSE)
+  par0 <- lapply(levels(grp), function(g) {
+    s <- hmm_data$step[!is.na(grp) & grp == g]
+    a <- hmm_data$angle[!is.na(grp) & grp == g & !is.na(hmm_data$angle)]
+    pos <- s[s > 0]
+    if (length(pos) < 2 || stats::sd(pos) == 0) {
+      stop("Too few steps between the thresholds (", g, ") to estimate starting values. ",
+           "Try different `threshold` value(s).", call. = FALSE)
     }
+    c(mu = mean(pos), sd = stats::sd(pos),
+      zm = min(max(mean(s == 0), 1e-3), 0.99),
+      a_mu = if (length(a) > 0) atan2(mean(sin(a)), mean(cos(a))) else 0,
+      a_k = .vm_kappa(a))
+  })
+  par0 <- do.call(rbind, par0)
+  step_par0 <- c(par0[, "mu"], par0[, "sd"], if (zero_inflation) par0[, "zm"])
+  angle_par0 <- c(par0[, "a_mu"], par0[, "a_k"])
+
+  # 5. Fit the HMM ----
+  mod <- moveHMM::fitHMM(
+    data = hmm_data,
+    nbStates = n_states,
+    stepPar0 = step_par0,
+    anglePar0 = angle_par0,
+    formula = ~1,
+    stepDist = "gamma",
+    angleDist = "vm"
   )
 
-  return(list(detection = dets_raw,
-              model = mod))
+  # 6. Decode states and number them from slowest to fastest ----
+  state_order <- order(mod$mle$stepPar[1, ])
+  grid[[state_col]] <- match(moveHMM::viterbi(mod), state_order)
+
+  # 7. Give every original detection the state of the latest grid sample ----
+  out <- lapply(ids, function(id) {
+    d <- dets[[id]]
+    g <- grid[grid$ID == id, ]
+    idx <- findInterval(d$Frame, g$Frame)
+    d[[state_col]] <- ifelse(idx > 0, g[[state_col]][pmax(idx, 1)], NA)
+    d
+  })
+  names(out) <- ids
+
+  # 8. Summary of time in each state (samples with a measured step) ----
+  summary <- do.call(rbind, lapply(ids, function(id) {
+    g <- grid[grid$ID == id, ]
+    st <- g[[state_col]][!is.na(g$step)]
+    props <- vapply(seq_len(n_states), function(k) mean(st == k), numeric(1))
+    data.frame(ID = id, samples = nrow(g), samples_with_step = length(st),
+               t(stats::setNames(props, paste0("prop_state_", seq_len(n_states)))))
+  }))
+
+  # 9. Optionally save the states into the detection files ----
+  if (save) {
+    for (i in seq_along(ids)) write.csv(out[[i]], file = paths[[i]], row.names = FALSE)
+  }
+
+  list(detection = out, states = grid, state_summary = summary,
+       effective_fps = rates, model = mod)
 }
 
 
+#' INTERNAL Resample one detection file to a regular grid of frames
+#'
+#' Positions on grid frames without a detection are NA (missed detections).
+#'
+#' @param d Detections data frame (one recording)
+#' @param id Identifier for the recording
+#' @param state_fps Requested samples per second
+#' @returns Data frame with ID, Frame, x, y, observed; attribute "rates"
+#' @noRd
+.hmm_grid <- function(d, id, state_fps) {
+  d <- d[order(d$Frame), ]
+  d <- d[!duplicated(d$Frame), ]
+  if (nrow(d) < 3) stop("Detection file ", id, " has fewer than 3 detections.")
+  video_fps <- .calc_dets_frame_rate(d$Frame, d$Timestamp)
+  gaps <- diff(d$Frame)
+  det_stride <- as.numeric(names(which.max(table(gaps))))
+  det_rate <- video_fps / det_stride
+  if (state_fps > det_rate * 1.01) {
+    warning("`state_fps` (", state_fps, ") is higher than the rate at which detections ",
+            "were recorded in ", id, " (", round(det_rate, 2), " per second); using ",
+            round(det_rate, 2), ".", call. = FALSE)
+  }
+  k <- max(1, round(det_rate / state_fps))
+  frames <- seq(min(d$Frame), max(d$Frame), by = k * det_stride)
+  m <- match(frames, d$Frame)
+  g <- data.frame(ID = id, Frame = frames, x = d$xc[m], y = d$yc[m], observed = !is.na(m))
+  attr(g, "rates") <- data.frame(ID = id, video_fps = video_fps,
+                                 detection_spacing_frames = det_stride,
+                                 effective_fps = video_fps / (k * det_stride))
+  g
+}
 
 
+#' INTERNAL Starting value for a von Mises concentration from angles
+#' (approximate inverse of the mean resultant length; Best & Fisher 1981)
+#' @noRd
+.vm_kappa <- function(a) {
+  a <- a[!is.na(a)]
+  if (length(a) < 2) return(1)
+  r <- sqrt(mean(cos(a))^2 + mean(sin(a))^2)
+  k <- if (r < 0.53) 2 * r + r^3 + 5 * r^5 / 6 else if (r < 0.85) -0.4 + 1.39 * r + 0.43 / (1 - r) else
+    1 / (r^3 - 4 * r^2 + 3 * r)
+  min(max(k, 0.1), 50)
+}
 
 
 

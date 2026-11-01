@@ -499,22 +499,45 @@ set_Project("path/to/project")
 setwd(get_Project())
 
 # List all detection files in the project
-detection_files <- list.files("Detections")
+detection_files <- list.files("Detections", pattern = "\\.csv$", full.names = TRUE)
 
-# Iterate HMM fitting over each detection file
+# One model per detection file, saving the states into each file
 for (detections in detection_files) {
   fit_HMM(
     detections,
     state_fps = 3, # Resolution at which behaviour should be classified
+    save = TRUE,   # Write the 'State' column into the detection file
     overwrite = F  # Skip files for which behavioural state classifications already exist
   )
 }
 
+# Or: one model for all files together (one definition of "active" for the whole dataset)
+res <- fit_HMM(detection_files, state_fps = 3)
+res$state_summary  # proportion of time in each state, per file
 ```
 
-The above snippet will classify behavioural states in all detection files in an AnimalTrackR project. the `state_fps` parameter defines the resolution of behavioural state classification. Setting it to 3 (the default) will categorise behaviour at 3 frames per second, which should be sufficient to identify the behaviour of most individuals while reducing processing times. If processing times are very long, users can experiment with lower resolutions. The `overwrite` parameter determines how the function handles detection files where behaviour has already been classified. If the specified detection file has a 'State' column and `overwrite` is set to `FALSE`, those files will be skipped. If `TRUE`, the 'State' column will be overwritten.
+The `state_fps` parameter sets the resolution of behavioural state
+classification: 3 (the default) classifies behaviour at about 3 positions
+per second, which suits most applications while reducing processing time.
+Each file is sampled using its own video frame rate, so recordings made at
+different frame rates can be fitted together.
 
-Behaviour is classified into either 'State 1' (inactive) or 'State 2' (active). Classifications can be visualised using the `behaviour_viz()` function as follows:
+All files passed to one `fit_HMM()` call share one model, so you choose what
+"active" is relative to: one call per file (each recording), one call per
+individual (all of its recordings), or one call for the whole dataset.
+
+Frames where the animal was not detected are kept as missing positions: no
+step is measured across them and they are neither dropped nor interpolated
+(moveHMM treats them as missing observations). Steps of exactly zero are
+modelled rather than removed. By default nothing is written to disk; set
+`save = TRUE` to add the 'State' column to the detection files. If a file
+already has a 'State' column and `overwrite` is `FALSE`, nothing is fitted.
+
+States are numbered from slowest to fastest, so with the default two states
+'State 1' is inactive and 'State 2' is active. More states can be fitted with
+`n_states` (with `n_states - 1` values of `threshold`).
+
+Classifications can be visualised using the `behaviour_viz()` function as follows:
 
 ``` {r behaviour-viz, eval=FALSE, echo=TRUE}
 
@@ -526,7 +549,7 @@ behaviour_viz(
                             
 ```
 
-`fit_HMM()` is based on the moveHMM package methodology. If you would like more flexibility in the HMM implementation, for example in order to add more than two behavioural states. See the `moveHMM` [package documentation](https://CRAN.R-project.org/package=moveHMM/vignettes/moveHMM-guide.pdf) for more details.
+`fit_HMM()` is based on the moveHMM package methodology. If you would like more flexibility in the HMM implementation, for example in order to add covariates. See the `moveHMM` [package documentation](https://CRAN.R-project.org/package=moveHMM/vignettes/moveHMM-guide.pdf) for more details.
 
 ### Thank you
 

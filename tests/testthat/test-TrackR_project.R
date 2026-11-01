@@ -85,7 +85,34 @@ test_that("init_Project returns invisibly", {
   result <- suppressMessages(withVisible(init_Project(temp_dir)))
 
   expect_false(result$visible)
-  expect_true(result$value)
+  expect_equal(normalizePath(result$value, winslash = "/"),
+               normalizePath(temp_dir, winslash = "/"))
+})
+
+
+test_that("init_Project only renames when the exact name exists", {
+  base_dir <- tempfile(pattern = "test_init_base_")
+  dir.create(base_dir)
+  on.exit(unlink(base_dir, recursive = TRUE, force = TRUE))
+
+  # A folder whose name merely contains the new name must not cause a rename
+  dir.create(file.path(base_dir, "trout_grouped"))
+  p <- suppressMessages(init_Project(file.path(base_dir, "trout")))
+  expect_equal(basename(p), "trout")
+
+  # An existing folder with the exact name gives the next unused number
+  dir.create(file.path(base_dir, "zebra"))
+  dir.create(file.path(base_dir, "zebra2"))
+  expect_message(p2 <- init_Project(file.path(base_dir, "zebra")), "already exists")
+  expect_equal(basename(p2), "zebra3")
+})
+
+
+test_that("init_Project creates missing parent folders", {
+  base_dir <- tempfile(pattern = "test_init_base_")
+  on.exit(unlink(base_dir, recursive = TRUE, force = TRUE))
+  p <- suppressMessages(init_Project(file.path(base_dir, "projects", "P1")))
+  expect_true(dir.exists(file.path(p, "YOLO", "Train", "images")))
 })
 
 
