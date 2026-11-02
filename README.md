@@ -13,8 +13,10 @@ submitting an issue*
 
 ## Installation
 
-You can install the development version of `AnimalTrackR` as follows
-(you will need the devtools package installed):
+You can install `AnimalTrackR` as follows (you will need the devtools
+package installed). To install a specific release, for example the
+version used in a publication, add its tag:
+`devtools::install_github("mariolambrette/AnimalTrackR@v1.1.0")`.
 
 ``` r
 devtools::install_github("mariolambrette/AnimalTrackR")
