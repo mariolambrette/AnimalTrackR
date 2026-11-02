@@ -10,10 +10,12 @@ init_Project(path = "Project")
 \item{path}{File path (can be an absolute or relative path) to the root of the
 project to initialise. The final part of the file path will be the name of
 the project root and therefore the project name so it should be chosen with
-some care and be unique among the user's AnimalTrackR projects}
+some care and be unique among the user's AnimalTrackR projects. If a folder
+with exactly this name already exists, a number is added (e.g. \code{Project2})
+and a message says which name was used.}
 }
 \value{
-Returns a message in the console confirming successful initialisation
+Invisibly, the absolute path of the project that was created.
 }
 \description{
 AnimalTrackR relies on a specific project folder structure. Many of its functions

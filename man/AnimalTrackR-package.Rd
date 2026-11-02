@@ -13,5 +13,10 @@
 \author{
 \strong{Maintainer}: Mario Lambrette \email{ml673@exeter.ac.uk}
 
+Authors:
+\itemize{
+  \item Mario Lambrette \email{ml673@exeter.ac.uk}
+}
+
 }
 \keyword{internal}

@@ -7,64 +7,110 @@
 fit_HMM(
   detections,
   state_fps = 3,
-  overwrite = F,
+  overwrite = FALSE,
   threshold = 100,
-  state_col = "State"
+  state_col = "State",
+  n_states = 2,
+  save = FALSE
 )
 }
 \arguments{
-\item{detections}{path to an AnimalTrackR detection file(s). Multiple file
-paths should be passed as a list of individual file paths. Detection files are the csv
-files stored in the Detections/ directory of an AnimalTrackR project. One or
-more detection file paths can be passed. Where multiple paths are used these
-will internally be combined and a HMM will be fitted to the full dataset.}
+\item{detections}{Path(s) to AnimalTrackR detection file(s): a character
+vector or list of paths. All files are fitted with one shared model.}
 
-\item{state_fps}{The frame rate at which behavioural classification should
-occur. The default is 3. Some applications where behaviour is more finely
-resolved than this may benefit from a higher classification frame rate but
-in most cases this will add unnecessary noise.}
+\item{state_fps}{Positions per second at which states are classified
+(default 3). Lower values smooth out small, fast movements.}
 
-\item{overwrite}{T/F. If TRUE, existing behavioural state classifications for
-the provided detection file will be overwritten.}
+\item{overwrite}{T/F. If FALSE (default) and \code{state_col} already exists in a
+detection file, nothing is fitted and a warning is given.}
 
-\item{threshold}{Integer. The threshold to use for initial parameter
-estimation. The mean and standard deviation of step lengths above and below
-the threshold will be used.}
+\item{threshold}{Numeric. Step length(s), in pixels per sample, used to
+split steps into groups for the starting values: one value for two
+states, \code{n_states - 1} increasing values otherwise.}
 
-\item{state_col}{character string. The name of the column under which to save
-state assignments. Defaults to State but can be modifed if users would like
-to compare multiple configurations.}
+\item{state_col}{Name of the column for the states (default "State").}
+
+\item{n_states}{Number of behavioural states (default 2).}
+
+\item{save}{T/F. If TRUE, the detection files are overwritten with a copy
+that includes \code{state_col}. Default FALSE: nothing is written to disk.}
 }
 \value{
-a dataframe of detections with a 'state' column showing the
-behavioural state. Also saves the updated detections file with a 'State'
-column into the original location.
+A list with:
+\describe{
+\item{detection}{A list of data frames, one per detection file, with the
+state of every detection in \code{state_col} (each detection takes the
+state of the most recent sample on the grid).}
+\item{states}{The resampled data the model was fitted to: file \code{ID},
+\code{Frame}, \code{x}, \code{y}, \code{observed} (FALSE where the detection was missed),
+\code{step}, \code{angle} and \code{State}.}
+\item{state_summary}{Per file: samples, samples with a measured step,
+and the proportion of those in each state.}
+\item{effective_fps}{Per file: video frame rate, detection spacing and
+the sampling rate actually used.}
+\item{model}{The fitted \code{moveHMM} model.}
+}
 }
 \description{
-This function takes AnimalTrackR detection files and fits a Hidden Markov
-Model to the bounding coordinates within them to classify behaviour into active
-and inactive states. Users supply the path to detection files and a desired
-resolution for behavioural state classification. The updated detection file
-with behavioural states supplied in the "State" column is then saved in the
-original location.
+Fits a hidden Markov model (HMM; Michelot et al. 2016, moveHMM) to the
+positions in one or more AnimalTrackR detection files, using step length
+(pixels between successive positions) and turning angle, and assigns each
+detection a behavioural state. With the default two states, state 1 is the
+slower ("inactive") state and state 2 the faster ("active") state.
 
-For studies were a single individual was recorded over multiple videos (i.e.
-there are multiple detection files that relate to a single individual), these
-files should all be passed to \code{fit_hmm()} together. Detection files from
-multiple individuals can also be passed together but users should be wary
-that this may differences in general behaviour between individuals to affect
-the overall results.
+All files passed in one call share a single model (the same state
+parameters). This lets you choose what "active" is relative to:
+\itemize{
+\item one call per detection file: states relative to that recording;
+\item one call per individual (all its recordings): states relative to
+that individual;
+\item one call with every file: a single definition of each state for
+the whole dataset.
+}
+Each recording is kept as a separate track, so no steps are measured
+between the end of one recording and the start of the next.
+}
+\details{
+\strong{Sampling.} Each file is resampled to a regular time grid at (close to)
+\code{state_fps} positions per second, using that file's own video frame rate,
+so files recorded at different frame rates can be fitted together. The grid
+is a whole multiple of the spacing at which detections were recorded; if
+\code{state_fps} cannot be matched exactly, the nearest achievable rate is used
+and reported (see \code{effective_fps} in the output). \code{state_fps} cannot exceed
+the rate at which detections were recorded.
 
-To update a detection file where behavioural states have already been
-calculated, set the \code{overwrite} parameter to TRUE. Otherwise, the function
-will not refit states and will throw a warning.
+\strong{Missed detections.} Frames on the grid with no detection are kept as
+missing positions rather than dropped or interpolated. No step or angle is
+measured across them, and moveHMM treats them as missing observations: the
+state sequence continues through the gap, informed only by the
+surrounding data. Proportions of time in each state (\code{state_summary}) are
+calculated over samples with a measured step only.
+
+\strong{Stationary samples.} Steps of exactly zero are kept and modelled with a
+zero-inflated gamma step-length distribution (moveHMM's zero-mass
+parameter) rather than removed.
+
+\strong{Starting values.} Initial step-length (gamma mean and SD) and
+turning-angle (von Mises mean and concentration) parameters for each state
+are estimated from the steps falling between successive values of
+\code{threshold}. After fitting, states are numbered in order of increasing
+mean step length, so state numbers do not depend on the starting values.
 }
 \examples{
 \dontrun{
- fit_HMM(
-   detections = "Detections/Test_detections",
-   state_fps = 3
- )
+files <- list.files("Detections", pattern = "\\\\.csv$", full.names = TRUE)
+
+# One model for the whole dataset
+res <- fit_HMM(files, state_fps = 3)
+res$state_summary
+
+# One model per recording, saving the states into each file
+for (f in files) fit_HMM(f, state_fps = 3, save = TRUE)
 }
 
+}
+\references{
+Michelot, T., Langrock, R. & Patterson, T.A. (2016) moveHMM: an
+R package for the statistical modelling of animal movement data using
+hidden Markov models. Methods in Ecology and Evolution, 7, 1308-1315.
 }
