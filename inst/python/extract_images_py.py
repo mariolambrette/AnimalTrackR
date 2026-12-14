@@ -1,6 +1,42 @@
+import csv
 import os
 import random
+import re
 import cv2 as cv
+
+
+def _used_video_ids(project, log_path):
+    """Video numbers already used in this project.
+
+    Returns (used, known): the numbers used for each group, from images still
+    waiting in ToAnnotate/, images already moved into the YOLO/ sets by
+    save_annotations(), and the extraction log; and, from the log, the number
+    already given to each (group, video) pair. A later call to
+    extract_images() then reuses the number for a video it has seen before
+    and never reuses a number for a different video.
+    """
+    names = []
+    folders = [os.path.join(project, "ToAnnotate")] + [
+        os.path.join(project, "YOLO", s, "images") for s in ("Train", "Val", "Test")]
+    for d in folders:
+        if os.path.isdir(d):
+            names.extend(os.listdir(d))
+    used = {}
+    known = {}
+    pat = re.compile(r"^(.+)_(\d+)(?:c\d+)?_\d+\.jpg$")
+    for f in names:
+        m = pat.match(f)
+        if m:
+            used.setdefault(m.group(1), set()).add(int(m.group(2)))
+    if os.path.exists(log_path):
+        with open(log_path, newline="") as fh:
+            for row in csv.DictReader(fh):
+                try:
+                    used.setdefault(row["group"], set()).add(int(row["video_id"]))
+                    known[(row["group"], row["video"])] = int(row["video_id"])
+                except (KeyError, ValueError):
+                    pass
+    return used, known
 
 def TestingPython():
   return(True)
@@ -29,6 +65,18 @@ def extract(vids, weights, n, path, vid_ext, seed=None):
     # Counter for number of frames exported
     exported = 0
 
+    # Video numbers continue from those already used in the project, so
+    # images from separate calls with the same group name never share an
+    # identifier, and every image's source video is recorded in a log
+    project = os.path.dirname(os.path.normpath(path))
+    log_path = os.path.join(project, "extraction_log.csv")
+    used, known = _used_video_ids(project, log_path)
+    new_log = not os.path.exists(log_path)
+    log_file = open(log_path, "a", newline="", buffering=1)
+    log = csv.writer(log_file)
+    if new_log:
+        log.writerow(["image", "group", "video_id", "video", "file", "frame"])
+
     # Calculate the number of images per video to export in each group
     for gr in names:
         nimgs = int(n * weights[gr])
@@ -39,8 +87,20 @@ def extract(vids, weights, n, path, vid_ext, seed=None):
         if vid_imgs < 1:
             vid_imgs = 1
 
+        # First free video number for this group
+        next_id = max(used.get(gr, {-1})) + 1
+
         # Extract images from each video in group
-        for vid_id, vid in enumerate(vids[gr]):
+        for vid in vids[gr]:
+            # A video seen in an earlier call keeps its number; a new one gets
+            # the next free number
+            vid_abs = os.path.abspath(vid)
+            if (gr, vid_abs) in known:
+                vid_id = known[(gr, vid_abs)]
+            else:
+                vid_id = next_id
+                next_id += 1
+                known[(gr, vid_abs)] = vid_id
 
             print(f"Extracting frames from {vid}")
 
@@ -97,8 +157,9 @@ def extract(vids, weights, n, path, vid_ext, seed=None):
                         # Name as {group}_{video}c{chapter}_{frame} so the
                         # source video can be recovered and frames from
                         # different videos cannot overwrite each other
-                        savepath = os.path.join(path, f"{gr}_{vid_id}c{id}_{num}.jpg")
-                        cv.imwrite(savepath, frame)
+                        img_name = f"{gr}_{vid_id}c{id}_{num}.jpg"
+                        cv.imwrite(os.path.join(path, img_name), frame)
+                        log.writerow([img_name, gr, vid_id, vid_abs, os.path.abspath(files[id]), num])
                         exported += 1
 
                     cap.release()
@@ -133,10 +194,13 @@ def extract(vids, weights, n, path, vid_ext, seed=None):
                         print(f"Error: Could not read frame {num}.")
                         continue
 
-                    savepath = os.path.join(path, f"{gr}_{vid_id}_{num}.jpg")
-                    cv.imwrite(savepath, frame)
+                    img_name = f"{gr}_{vid_id}_{num}.jpg"
+                    cv.imwrite(os.path.join(path, img_name), frame)
+                    log.writerow([img_name, gr, vid_id, vid_abs, vid_abs, num])
                     exported += 1
 
                 cap.release()
 
+    log_file.close()
     print(f"{exported} frames saved to {path}")
+    print(f"Source of each image recorded in {log_path}")

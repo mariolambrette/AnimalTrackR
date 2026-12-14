@@ -1,3 +1,12 @@
+# AnimalTrackR 1.1.1
+
+* `extract_images()` now numbers videos so that identifiers stay unique across
+  separate calls in the same project, even when the same group names are used
+  (previously numbering restarted at 0 in each call, so two different videos
+  could share an identifier). A video extracted again keeps its number. The source video and frame of every extracted
+  image are recorded in `extraction_log.csv` in the project folder. Image
+  names are unchanged in format, so `save_annotations()` works as before.
+
 # AnimalTrackR 1.1.0
 
 ## Splitting and evaluation

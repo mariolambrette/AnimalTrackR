@@ -78,6 +78,17 @@ in the vast majority of cases so most users can ignore this parameter.}
 \value{
 invisibly returns TRUE
 }
+\details{
+Images are named \verb{\{group\}_\{video\}_\{frame\}.jpg} (or
+\verb{\{group\}_\{video\}c\{chapter\}_\{frame\}.jpg} for chaptered videos), and
+\code{\link[=save_annotations]{save_annotations()}} uses the \verb{\{group\}_\{video\}} part to keep all images from
+one video in the same set. Video numbers continue from those already used
+in the project (in \verb{ToAnnotate/}, the YOLO image folders and the extraction
+log), so images extracted in separate calls never share an identifier, even
+when the same group names are used, and a video extracted again keeps its
+number. The source video and frame of every
+image are recorded in \code{extraction_log.csv} in the project folder.
+}
 \description{
 This is the first stage of the tracking model development workflow.
 extract_images() is used to extract frames from a full video dataset so that

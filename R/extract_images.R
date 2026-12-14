@@ -67,6 +67,17 @@
 #'   in the vast majority of cases so most users can ignore this parameter.
 #'
 #' @return invisibly returns TRUE
+#'
+#' @details
+#' Images are named `{group}_{video}_{frame}.jpg` (or
+#' `{group}_{video}c{chapter}_{frame}.jpg` for chaptered videos), and
+#' [save_annotations()] uses the `{group}_{video}` part to keep all images from
+#' one video in the same set. Video numbers continue from those already used
+#' in the project (in `ToAnnotate/`, the YOLO image folders and the extraction
+#' log), so images extracted in separate calls never share an identifier, even
+#' when the same group names are used, and a video extracted again keeps its
+#' number. The source video and frame of every
+#' image are recorded in `extraction_log.csv` in the project folder.
 #' @export
 #'
 #' @examples
